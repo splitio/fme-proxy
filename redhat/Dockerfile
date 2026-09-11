@@ -56,7 +56,7 @@ RUN cd nginx-http-auth-digest && git checkout e6e0fe8
 
 # 5. proxy-thru module
 RUN --mount=type=secret,id=ghtoken \
-    git clone "https://devops-split:$(cat /run/secrets/ghtoken)@github.com/splitio/ngx_http_proxy_thru_module"
+    git clone "https://x-access-token:$(cat /run/secrets/ghtoken)@github.com/splitio/ngx_http_proxy_thru_module"
 RUN cd ngx_http_proxy_thru_module && git checkout v1.1.0
 
 # 6. openresty

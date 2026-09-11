@@ -1,3 +1,3 @@
 machine github.com
-    login devops-split
+    login x-access-token
     password $TOKEN
