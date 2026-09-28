@@ -47,7 +47,7 @@ function generate_host_whitelist() {
             log_error "target ${target} requires port ${port} to be whitelisted but it's not. invalid config."
             return 1
         fi
-        whitelist="${whitelist}\t\t\'${host}:${port}',\n"
+        whitelist="${whitelist}"$'\t\t'"'${host}:${port}',"$'\n'
     done <<< "${allowed_raw},"
 
     ${AWK} -v hosts="${whitelist}" '{sub("{{WHITELIST}}",hosts)};1' <<< "${WHITELIST_TEMPLATE}"

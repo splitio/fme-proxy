@@ -1,2 +1,7 @@
+1.1.1:
+- Fixed CVEs in the ubuntu image by bumping the base image to ubuntu:26.04 (CVE-2026-18508, CVE-2026-18477, CVE-2026-19487, CVE-2026-15534, CVE-2026-85091, CVE-2026-18374, CVE-2026-2219, CVE-2026-40228, CVE-2024-56433)
+- Moved the Red Hat image to pinned redhat/ubi10-minimal:10.2-1790075626 for both the builder and the runner. The earlier glibc malloc abort came from building on full ubi10 and running on ubi-minimal; both stages now use this same image. The runner installs with microdnf, so the python3-dnf chain (urllib3, requests, idna) is not in the image.
+- Host whitelist checks no longer abort the Lua thread when the request has no Host header.
+
 1.1.0:
 - Added support for reverse proxying while routing thru an upstream forward proxy

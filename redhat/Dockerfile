@@ -1,13 +1,23 @@
 # syntax=docker/dockerfile:1
-FROM redhat/ubi10:latest AS builder
+
+# Single source of truth for the base image. Both the builder and the runner
+# stages MUST resolve to the same image: OpenResty/LuaJIT is compiled against
+# the builder's libc and then executed on the runner's. Building on ubi10 while
+# running on ubi10-minimal is what produced the glibc malloc abort in LuaJIT at
+# deploy time -- the minimal image was never the problem, the mismatch was.
+ARG BASE_IMAGE=redhat/ubi10-minimal:10.2-1790075626
+
+FROM ${BASE_IMAGE} AS builder
 
 ENV OPENRESTY_VERSION="1.27.1.2"
 ENV OPENRESTY_NGINX_CORE_VERSION="1.27.1"
 ENV OPENRESTY_NGX_CONNECT_PATCH_VERSION="102101"
 ENV OPENRESTY_DIST_SUFFIX="harness"
 ENV PCRE2_VERSION="10.45"
+ENV JANSSON_VERSION="2.14"
+ENV JANSSON_RELEASE="3.el10"
 
-RUN dnf install -y --setopt=tsflags=nodocs \
+RUN microdnf install -y --nodocs \
     yum-utils \
     nss_wrapper-libs \
     bind-utils \
@@ -24,8 +34,11 @@ RUN dnf install -y --setopt=tsflags=nodocs \
     openssl \
     openssl-devel \
     zlib \
-    zlib-devel
-RUN yum -y clean all --enablerepo='*'
+    zlib-devel \
+    tar \
+    gzip && \
+    rpm -q openssl-libs > /tmp/openssl-libs.nevra
+RUN microdnf clean all
 
 # prepare sources (& build when needed) :
 # ---------------------------------------
@@ -33,31 +46,46 @@ RUN mkdir -p /tmp/openresty
 WORKDIR /tmp/openresty
 
 # 1. PCRE
-RUN wget https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.45/pcre2-${PCRE2_VERSION}.tar.bz2
+# The release directory is derived from PCRE2_VERSION too -- it used to be
+# hardcoded to pcre2-10.45, so bumping PCRE2_VERSION alone produced a 404.
+RUN wget https://github.com/PCRE2Project/pcre2/releases/download/pcre2-${PCRE2_VERSION}/pcre2-${PCRE2_VERSION}.tar.bz2
 RUN bzip2 -d pcre2-${PCRE2_VERSION}.tar.bz2
 RUN tar xvf pcre2-${PCRE2_VERSION}.tar
 
 # 2. JANSSON (from RH repos to ensure ABI compatibility)
-RUN yumdownloader --source jansson
-RUN rpm -Uvh jansson-2.14-3.el10.src.rpm && cp /root/rpmbuild/SOURCES/jansson-2.14.tar.bz2 .
-RUN bzip2 -d jansson-2.14.tar.bz2 && tar xvf jansson-2.14.tar
-RUN pushd jansson-2.14 && ./configure && make && make install && popd
+# Pinned via ENV so the source we compile against and the RPM the runner installs
+# cannot drift apart; the runner pins the same NEVR. `yumdownloader --source
+# jansson` used to fetch whatever the repo held while the `rpm -Uvh` below
+# demanded 2.14-3.el10, so a repo refresh broke the build outright.
+RUN yumdownloader --source --enablerepo='*' jansson-${JANSSON_VERSION}-${JANSSON_RELEASE}
+RUN rpm -Uvh jansson-${JANSSON_VERSION}-${JANSSON_RELEASE}.src.rpm \
+    && cp /root/rpmbuild/SOURCES/jansson-${JANSSON_VERSION}.tar.bz2 .
+RUN bzip2 -d jansson-${JANSSON_VERSION}.tar.bz2 && tar xvf jansson-${JANSSON_VERSION}.tar
+RUN pushd jansson-${JANSSON_VERSION} && ./configure && make && make install && popd
 
 # 3. connect module
 RUN git clone https://github.com/chobits/ngx_http_proxy_connect_module.git
 RUN cd ngx_http_proxy_connect_module && git checkout v0.0.7
 
 # 4. jwt auth module
+# Pinned (= upstream release 0.15.0): this was the only module tracking a
+# default branch, and it is cloned with submodules, so any push to
+# kjdev/nginx-auth-jwt or to nxe-jwx/nxe-json/nxe-phase silently changed the
+# C we compile. Two builds of the same fme-proxy commit were not reproducible.
 RUN git clone --recurse-submodules https://github.com/kjdev/nginx-auth-jwt
+RUN cd nginx-auth-jwt \
+    && git checkout --detach 76e0be21811332e3d49c81ec72900b38a9661732 \
+    && git submodule update --init --recursive
 
 # 5. digest auth module
 RUN git clone https://github.com/mredolatti/nginx-http-auth-digest
 RUN cd nginx-http-auth-digest && git checkout e6e0fe8
 
-# 5. proxy-thru module
-RUN --mount=type=secret,id=ghtoken \
-    git clone "https://x-access-token:$(cat /run/secrets/ghtoken)@github.com/splitio/ngx_http_proxy_thru_module"
-RUN cd ngx_http_proxy_thru_module && git checkout v1.1.0
+# 6. proxy-thru module (Harness Code; CI GitClone / make docker-build put this in the build context)
+# Tags were not imported in the Harness Code migration. GitHub's v1.1.0 was the
+# merge commit 2de9b4a; 355a611 is its second parent and has a byte-identical
+# tree (25b7e40), so the module source compiled here still matches v1.1.0.
+COPY ngx_http_proxy_thru_module /tmp/openresty/ngx_http_proxy_thru_module
 
 # 6. openresty
 RUN wget https://openresty.org/download/openresty-${OPENRESTY_VERSION}.tar.gz
@@ -101,15 +129,40 @@ RUN tar zcvf /tmp/openresty-${OPENRESTY_VERSION}-${OPENRESTY_DIST_SUFFIX}.tar.gz
 # ------------
 
 
-FROM redhat/ubi10:latest AS runner
+FROM ${BASE_IMAGE} AS runner
 
 USER root
 
 ENV OPENRESTY_VERSION="1.27.1.2"
 ENV OPENRESTY_DIST_SUFFIX="harness"
+ENV JANSSON_VERSION="2.14"
+ENV JANSSON_RELEASE="3.el10"
 
-RUN dnf install -y --setopt=tsflags=nodocs \
-    jansson gdb procps
+# Pin openssl-libs to the exact NEVRA the builder linked against (UBI snapshot
+# alone can lag behind the openssl/openssl-devel dnf install in the builder).
+# jansson is pinned to the exact NEVR the builder compiled against. Previously
+# the builder hardcoded jansson-2.14-3.el10 while the runner installed whatever
+# `jansson` resolved to, so a repo refresh could ship a runtime library the
+# binary was not linked against.
+# gdb was dropped: it is a debugger, not a runtime dependency, and the ubuntu
+# image never shipped it.
+COPY --from=builder /tmp/openssl-libs.nevra /tmp/openssl-libs.nevra
+# microdnf, not dnf: installing dnf would pull python3-requests/urllib3/idna
+# back into the runtime image. ubi-minimal also omits tar, gzip, gawk, which,
+# and libxcrypt; nginx needs libcrypt.so.2 and the entrypoint needs the rest.
+RUN OPENSSL_LIBS_NEVRA="$(tr -d '[:space:]' < /tmp/openssl-libs.nevra)" && \
+    microdnf install -y --nodocs \
+    "${OPENSSL_LIBS_NEVRA}" \
+    jansson-${JANSSON_VERSION}-${JANSSON_RELEASE} \
+    procps \
+    gawk \
+    which \
+    tar \
+    gzip \
+    libxcrypt && \
+    test "$(rpm -q openssl-libs)" = "${OPENSSL_LIBS_NEVRA}" && \
+    rm /tmp/openssl-libs.nevra && \
+    microdnf clean all
 
 COPY --from=builder /tmp/openresty-${OPENRESTY_VERSION}-${OPENRESTY_DIST_SUFFIX}.tar.gz /
 RUN tar xvzf openresty-${OPENRESTY_VERSION}-${OPENRESTY_DIST_SUFFIX}.tar.gz

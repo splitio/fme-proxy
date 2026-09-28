@@ -1,5 +1,12 @@
 # syntax=docker/dockerfile:1
-FROM ubuntu:24.04 AS builder
+
+# Single source of truth for the base image. Both the builder and the runner
+# stages MUST resolve to the same image: OpenResty/LuaJIT is compiled against
+# the builder's libc and then executed on the runner's. Letting the two drift
+# apart previously produced a glibc malloc abort in LuaJIT at deploy time.
+ARG BASE_IMAGE=ubuntu:26.04
+
+FROM ${BASE_IMAGE} AS builder
 
 ENV OPENRESTY_VERSION="1.27.1.2"
 ENV OPENRESTY_NGINX_CORE_VERSION="1.27.1"
@@ -16,14 +23,14 @@ RUN DEBIAN_FRONTEND=noninteractive apt install \
     cmake \
     wget \
     git \
-    libpcre3 \
-    libpcre3-dev \
+    libpcre2-8-0 \
+    libpcre2-dev \
     zlib1g \
     zlib1g-dev \
     libjansson-dev \
     libssl-dev \
     gawk \
-    -y 
+    -y
 RUN DEBIAN_FRONTEND=noninteractive apt remove --purge --auto-remove -y
 
 RUN mkdir -p /tmp/openresty
@@ -40,16 +47,24 @@ RUN git clone https://github.com/chobits/ngx_http_proxy_connect_module.git
 RUN cd ngx_http_proxy_connect_module && git checkout v0.0.7
 
 # 3.jwt module
+# Pinned (= upstream release 0.15.0): this was the only module tracking a
+# default branch, and it is cloned with submodules, so any push to
+# kjdev/nginx-auth-jwt or to nxe-jwx/nxe-json/nxe-phase silently changed the
+# C we compile. Two builds of the same fme-proxy commit were not reproducible.
 RUN git clone --recurse-submodules https://github.com/kjdev/nginx-auth-jwt
+RUN cd nginx-auth-jwt \
+    && git checkout --detach 76e0be21811332e3d49c81ec72900b38a9661732 \
+    && git submodule update --init --recursive
 
 # 4. digest auth module
 RUN git clone https://github.com/mredolatti/nginx-http-auth-digest
 RUN cd nginx-http-auth-digest && git checkout e6e0fe8
 
-# 5. proxy-thru module
-RUN --mount=type=secret,id=ghtoken \
-    git clone "https://x-access-token:$(cat /run/secrets/ghtoken)@github.com/splitio/ngx_http_proxy_thru_module"
-RUN cd ngx_http_proxy_thru_module && git checkout v1.1.0
+# 5. proxy-thru module (Harness Code; CI GitClone / make docker-build put this in the build context)
+# Tags were not imported in the Harness Code migration. GitHub's v1.1.0 was the
+# merge commit 2de9b4a; 355a611 is its second parent and has a byte-identical
+# tree (25b7e40), so the module source compiled here still matches v1.1.0.
+COPY ngx_http_proxy_thru_module /tmp/openresty/ngx_http_proxy_thru_module
 
 # build openresty with support for modules above
 WORKDIR /tmp/openresty/openresty-${OPENRESTY_VERSION}
@@ -89,7 +104,7 @@ RUN tar zcvf /tmp/openresty-${OPENRESTY_VERSION}-${OPENRESTY_DIST_SUFFIX}.tar.gz
 # ------------
 
 
-FROM ubuntu:24.04 AS runner
+FROM ${BASE_IMAGE} AS runner
 
 
 ENV OPENRESTY_VERSION="1.27.1.2"
@@ -97,11 +112,13 @@ ENV OPENRESTY_DIST_SUFFIX="harness"
 
 RUN apt update -y
 RUN apt full-upgrade -y
+# Runtime stage needs the shared library, not the headers: libjansson-dev pulled
+# a compiler-time package (and its dependencies) into the shipped image.
 RUN DEBIAN_FRONTEND=noninteractive apt install \
     ca-certificates \
     tzdata \
-    libjansson-dev \
-    libpcre3 \
+    libjansson4 \
+    libpcre2-8-0 \
     zlib1g \
     gawk \
     -y

@@ -12,11 +12,19 @@ LOCAL_REVERSE_PORT ?= 8000
 TARGET ?= "https://sdk.split.io/version"
 
 VERSION := $(shell head -n1 VERSION)
+PROXY_THRU_REPO ?= https://git0.harness.io/l7B_kbSEQD2wjrM7PShm5w/PROD/Harness_Split/ngx_http_proxy_thru_module.git
+PROXY_THRU_REF ?= 67c12b1ed3f9325b80619d6924965372c9525905
 
 default: help
 
+## Clone Split-owned proxy-thru module from Harness Code into the Docker build context
+proxy-thru:
+	@if [ ! -d ngx_http_proxy_thru_module/.git ]; then git clone $(PROXY_THRU_REPO) ngx_http_proxy_thru_module; fi
+	git -C ngx_http_proxy_thru_module fetch origin
+	git -C ngx_http_proxy_thru_module checkout --detach $(PROXY_THRU_REF)
+
 ## Build docker image (accepts OS=[ubuntu|redhat]
-docker-build:
+docker-build: proxy-thru
 	$(DOCKER) build -t fme-proxy:$(OS)-$(VERSION) -f $(OS)/Dockerfile .
 
 ## Run previously built docker image (accepts LOCAL_<server>_PORT to change the local binding)
@@ -121,7 +129,7 @@ req_digest_plain:
 		-XFGET $(TARGET)
 
 ## Build multi-platform images for release and push them to dockerhub
-images_release:
+images_release: proxy-thru
 	@docker buildx version &> /dev/null|| (echo "docker buildx plugin is required to build multi-platform images" && exit 1)
 	@docker buildx ls | awk 'BEGIN { RET=1 } /^xbuilder/  { RET = !($$2 == "docker-container")} END { exit RET }' || \
 		(echo "to build cross platforms a builder instance of type 'docker-container' named 'xbuilder' is required" && exit 1)
@@ -154,6 +162,10 @@ images_release:
 ## test scripts
 test-scripts:
 	bash tests/scripts/test_genconf.sh
+
+## Smoke-test the production proxy topology against a built Red Hat image
+redhat-startup-smoke:
+	bash tests/scripts/test_redhat_startup.sh $(or $(IMAGE),fme-proxy:redhat-$(VERSION))
 
 # internal use macros
 platform_str		= $(if $(PLATFORM),--platform $(PLATFORM),)

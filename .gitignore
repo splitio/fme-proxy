@@ -17,3 +17,4 @@ clients/java/.gradle
 *.passwd
 *.jwks
 .netrc
+ngx_http_proxy_thru_module/
