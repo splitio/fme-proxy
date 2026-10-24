@@ -1,3 +1,8 @@
+1.1.2:
+- Fixed CVE-2026-114406 (ca-certificates trusting root CAs that signed weak eMudhra intermediates) in the Red Hat image by bumping the base image to redhat/ubi10-minimal:10.2-1792742351, which ships ca-certificates 2026.2.92_v9.0.319-100.3.el10_2 along with newer glibc and openssl-libs.
+- Rebuilt the ubuntu image on the current ubuntu:26.04 base, which refreshes the bundled pebble binary and clears the golang stdlib (go1.26.7) findings reported against the base image layer.
+- make images_release now passes --pull to buildx so a cached, outdated base image is never reused.
+
 1.1.1:
 - Fixed CVEs in the ubuntu image by bumping the base image to ubuntu:26.04 (CVE-2026-18508, CVE-2026-18477, CVE-2026-19487, CVE-2026-15534, CVE-2026-85091, CVE-2026-18374, CVE-2026-2219, CVE-2026-40228, CVE-2024-56433)
 - Moved the Red Hat image to pinned redhat/ubi10-minimal:10.2-1790075626 for both the builder and the runner. The earlier glibc malloc abort came from building on full ubi10 and running on ubi-minimal; both stages now use this same image. The runner installs with microdnf, so the python3-dnf chain (urllib3, requests, idna) is not in the image.

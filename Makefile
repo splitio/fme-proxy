@@ -135,6 +135,7 @@ images_release: proxy-thru
 		(echo "to build cross platforms a builder instance of type 'docker-container' named 'xbuilder' is required" && exit 1)
 	$(DOCKER) buildx build  \
 		--builder xbuilder \
+		--pull \
 		--platform $(PLATFORM) \
 		-t splitsoftware/fme-proxy:latest \
 		-t splitsoftware/fme-proxy:ubuntu-latest \
@@ -144,6 +145,7 @@ images_release: proxy-thru
 		-f ubuntu/Dockerfile .
 	$(DOCKER) buildx build  \
 		--builder xbuilder \
+		--pull \
 		--platform $(PLATFORM) \
 		-t splitsoftware/fme-proxy:redhat-latest \
 		-t splitsoftware/fme-proxy:redhat-$(VERSION) \
