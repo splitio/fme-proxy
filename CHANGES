@@ -1,6 +1,6 @@
 1.1.2:
 - Fixed CVE-2026-114406 (ca-certificates trusting root CAs that signed weak eMudhra intermediates) in the Red Hat image by bumping the base image to redhat/ubi10-minimal:10.2-1792742351, which ships ca-certificates 2026.2.92_v9.0.319-100.3.el10_2 along with newer glibc and openssl-libs.
-- Rebuilt the ubuntu image on the current ubuntu:26.04 base, which refreshes the bundled pebble binary and clears the golang stdlib (go1.26.7) findings reported against the base image layer.
+- Removed the unused /usr/bin/pebble binary from the ubuntu image. It ships in the ubuntu:26.04 base, is built with Go 1.27.1 and was the source of the golang stdlib 1.27.1 findings (2 critical, 9 high, fixed in Go 1.27.2); the proxy never runs it.
 - make images_release now passes --pull to buildx so a cached, outdated base image is never reused.
 
 1.1.1:

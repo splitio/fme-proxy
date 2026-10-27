@@ -104,7 +104,7 @@ RUN tar zcvf /tmp/openresty-${OPENRESTY_VERSION}-${OPENRESTY_DIST_SUFFIX}.tar.gz
 # ------------
 
 
-FROM ${BASE_IMAGE} AS runner
+FROM ${BASE_IMAGE} AS runner-rootfs
 
 
 ENV OPENRESTY_VERSION="1.27.1.2"
@@ -122,6 +122,13 @@ RUN DEBIAN_FRONTEND=noninteractive apt install \
     zlib1g \
     gawk \
     -y
+
+# The base image ships Canonical's pebble service manager (/usr/bin/pebble),
+# a Go binary that is not owned by any deb package and is never run by this
+# image. Its embedded Go stdlib is what image scanners flag, and apt cannot
+# update it. Removing it here is not enough on its own, because the file
+# stays in the base layer: see the flattened final stage below.
+RUN rm -f /usr/bin/pebble
 
 COPY --from=builder /tmp/openresty-${OPENRESTY_VERSION}-${OPENRESTY_DIST_SUFFIX}.tar.gz /
 RUN tar xvzf openresty-${OPENRESTY_VERSION}-${OPENRESTY_DIST_SUFFIX}.tar.gz
@@ -162,6 +169,24 @@ RUN chmod g+x /opt/openresty/scripts/entrypoint.sh
 RUN chmod g+x /opt/openresty/sbin/nginx
 RUN chmod g+rw /var/run/nginx
 RUN chmod -R 555 /var/www
+USER nginx
+
+ENTRYPOINT ["/opt/openresty/scripts/entrypoint.sh"]
+
+
+# ------------
+# Final image: the runner-rootfs filesystem flattened into a single layer so the
+# pebble binary deleted above is not carried by the base image layer. The
+# runtime configuration of runner-rootfs must be re-declared here, since
+# FROM scratch does not inherit it.
+FROM scratch AS runner
+
+COPY --from=runner-rootfs / /
+
+ENV PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+ENV OPENRESTY_VERSION="1.27.1.2"
+ENV OPENRESTY_DIST_SUFFIX="harness"
+
 USER nginx
 
 ENTRYPOINT ["/opt/openresty/scripts/entrypoint.sh"]
