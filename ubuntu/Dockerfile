@@ -110,18 +110,22 @@ FROM ${BASE_IMAGE} AS runner-rootfs
 ENV OPENRESTY_VERSION="1.27.1.2"
 ENV OPENRESTY_DIST_SUFFIX="harness"
 
-RUN apt update -y
-RUN apt full-upgrade -y
+# update + upgrade + install share one RUN on purpose: with a separate
+# `RUN apt update`, a cached layer keeps a stale package index, so later layers
+# silently skip security updates published after that layer was first built.
 # Runtime stage needs the shared library, not the headers: libjansson-dev pulled
 # a compiler-time package (and its dependencies) into the shipped image.
-RUN DEBIAN_FRONTEND=noninteractive apt install \
-    ca-certificates \
-    tzdata \
-    libjansson4 \
-    libpcre2-8-0 \
-    zlib1g \
-    gawk \
-    -y
+RUN apt-get update -y \
+    && DEBIAN_FRONTEND=noninteractive apt-get full-upgrade -y \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        ca-certificates \
+        tzdata \
+        libjansson4 \
+        libpcre2-8-0 \
+        zlib1g \
+        gawk \
+    && apt-get autoremove -y \
+    && rm -rf /var/lib/apt/lists/*
 
 # The base image ships Canonical's pebble service manager (/usr/bin/pebble),
 # a Go binary that is not owned by any deb package and is never run by this

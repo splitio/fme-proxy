@@ -62,7 +62,7 @@ PY
 
 echo "Build/runtime OpenSSL details for ${IMAGE}:"
 docker run --rm --entrypoint /bin/bash "${IMAGE}" -c \
-    'export LD_LIBRARY_PATH=/usr/local/lib; /opt/openresty/sbin/nginx -V 2>&1; rpm -q openssl-libs'
+    'export LD_LIBRARY_PATH=/usr/local/lib; /opt/openresty/sbin/nginx -V 2>&1; cat /.openssl-libs.nevra'
 
 # Mirrors the seven-server production shape (proxy_thru on each server).
 # Final gate remains a docker run / cluster pod with real upstream + credentials.

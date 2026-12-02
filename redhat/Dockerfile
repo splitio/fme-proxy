@@ -5,7 +5,7 @@
 # the builder's libc and then executed on the runner's. Building on ubi10 while
 # running on ubi10-minimal is what produced the glibc malloc abort in LuaJIT at
 # deploy time -- the minimal image was never the problem, the mismatch was.
-ARG BASE_IMAGE=redhat/ubi10-minimal:10.2-1792742351
+ARG BASE_IMAGE=redhat/ubi10-minimal:10.3-1795196920
 
 FROM ${BASE_IMAGE} AS builder
 
@@ -161,8 +161,25 @@ RUN OPENSSL_LIBS_NEVRA="$(tr -d '[:space:]' < /tmp/openssl-libs.nevra)" && \
     gzip \
     libxcrypt && \
     test "$(rpm -q openssl-libs)" = "${OPENSSL_LIBS_NEVRA}" && \
-    rm /tmp/openssl-libs.nevra && \
+    mv /tmp/openssl-libs.nevra /.openssl-libs.nevra && \
     microdnf clean all
+
+# Remove the package-management stack from the runtime image (runtime attack
+# surface reduction). Nothing at run time uses rpm/microdnf, and the stack is
+# the only consumer of sqlite-libs, libzstd, json-glib, popt, libarchive and
+# rpm-sequoia, which carry open findings (Red Hat status: affected, fix
+# deferred or will not fix; some of the rpm findings are already fixed in
+# 10.3 by the base image bump and do not depend on this removal). Verified on
+# the built image: nginx and every other ELF file resolve with these libraries
+# gone, and `rpm -e --test` on exactly this set passes. Erasing also drops the
+# packages from rpmdb, so the scanner stops reporting what is no longer shipped.
+# Keep this AFTER the last microdnf call: rpm and microdnf are unusable from here
+# on. The OpenSSL package version validated above is kept in
+# /.openssl-libs.nevra for runtime diagnostics, since rpm -q is no longer there.
+RUN rpm -e --nodeps \
+    microdnf libdnf dnf-data librepo libsolv libmodulemd librhsm libyaml \
+    libarchive rpm rpm-libs rpm-sequoia \
+    sqlite-libs libzstd json-glib popt
 
 COPY --from=builder /tmp/openresty-${OPENRESTY_VERSION}-${OPENRESTY_DIST_SUFFIX}.tar.gz /
 RUN tar xvzf openresty-${OPENRESTY_VERSION}-${OPENRESTY_DIST_SUFFIX}.tar.gz
