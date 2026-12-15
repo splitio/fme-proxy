@@ -1,6 +1,10 @@
 DOCKER ?= docker
 CURL ?= curl
 OS ?= ubuntu
+DEBUG ?= false
+DEBUG_ENABLED = $(filter 1,$(DEBUG))
+OPENRESTY_DEBUG = $(if $(DEBUG_ENABLED),--with-debug,)
+IMAGE_SUFFIX = $(if $(DEBUG_ENABLED),-debug,)
 PLATFORM ?= linux/arm64/v8,linux/amd64
 LOCAL_PLAIN_PORT ?= 3127
 LOCAL_TLS_PORT ?= 3128
@@ -23,9 +27,9 @@ proxy-thru:
 	git -C ngx_http_proxy_thru_module fetch origin
 	git -C ngx_http_proxy_thru_module checkout --detach $(PROXY_THRU_REF)
 
-## Build docker image (accepts OS=[ubuntu|redhat]
+## Build docker image (accepts OS=[ubuntu|redhat] and DEBUG=1)
 docker-build: proxy-thru
-	$(DOCKER) build -t fme-proxy:$(OS)-$(VERSION) -f $(OS)/Dockerfile .
+	$(DOCKER) build --build-arg OPENRESTY_DEBUG="$(OPENRESTY_DEBUG)" -t fme-proxy:$(OS)-$(VERSION)$(IMAGE_SUFFIX) -f $(OS)/Dockerfile .
 
 ## Run previously built docker image (accepts LOCAL_<server>_PORT to change the local binding)
 docker-run:
@@ -76,7 +80,7 @@ docker-run:
 		--volume "${PWD}/certs/proxy/:/etc/ssl/proxy" \
 		--volume "${PWD}/passwd:/etc/nginx/passwd" \
 		--volume "${PWD}/keys:/etc/nginx/keys" \
-		fme-proxy:$(OS)-$(VERSION)
+		fme-proxy:$(OS)-$(VERSION)$(IMAGE_SUFFIX)
 
 ## Starts a shell in a local container (accepts OS=xxx)
 shell:
@@ -128,7 +132,7 @@ req_digest_plain:
 		--proxy-user "doc:lleguevolando" \
 		-XFGET $(TARGET)
 
-## Build multi-platform images for release and push them to dockerhub
+## Build multi-platform images for release and push them to dockerhub (accepts DEBUG=1)
 images_release: proxy-thru
 	@docker buildx version &> /dev/null|| (echo "docker buildx plugin is required to build multi-platform images" && exit 1)
 	@docker buildx ls | awk 'BEGIN { RET=1 } /^xbuilder/  { RET = !($$2 == "docker-container")} END { exit RET }' || \
@@ -137,37 +141,40 @@ images_release: proxy-thru
 		--builder xbuilder \
 		--pull \
 		--platform $(PLATFORM) \
-		-t splitsoftware/fme-proxy:latest \
-		-t splitsoftware/fme-proxy:ubuntu-latest \
-		-t splitsoftware/fme-proxy:$(VERSION) \
-		-t splitsoftware/fme-proxy:ubuntu-$(VERSION) \
+		--build-arg OPENRESTY_DEBUG="$(OPENRESTY_DEBUG)" \
+		-t splitsoftware/fme-proxy:latest$(IMAGE_SUFFIX) \
+		-t splitsoftware/fme-proxy:ubuntu-latest$(IMAGE_SUFFIX) \
+		-t splitsoftware/fme-proxy:$(VERSION)$(IMAGE_SUFFIX) \
+		-t splitsoftware/fme-proxy:ubuntu-$(VERSION)$(IMAGE_SUFFIX) \
 		--push \
 		-f ubuntu/Dockerfile .
 	$(DOCKER) buildx build  \
 		--builder xbuilder \
 		--pull \
 		--platform $(PLATFORM) \
-		-t splitsoftware/fme-proxy:redhat-latest \
-		-t splitsoftware/fme-proxy:redhat-$(VERSION) \
+		--build-arg OPENRESTY_DEBUG="$(OPENRESTY_DEBUG)" \
+		-t splitsoftware/fme-proxy:redhat-latest$(IMAGE_SUFFIX) \
+		-t splitsoftware/fme-proxy:redhat-$(VERSION)$(IMAGE_SUFFIX) \
 		--push \
 		-f redhat/Dockerfile .
 	@echo "Images created. Make sure everything works ok, and then run the following commands to push them."
-	@echo "$(DOCKER) push splitsoftware/fme-proxy:latest"
-	@echo "$(DOCKER) push splitsoftware/fme-proxy:$(VERSION)"
-	@echo "$(DOCKER) push splitsoftware/fme-proxy:ubuntu-$(VERSION)"
-	@echo "$(DOCKER) push splitsoftware/fme-proxy:ubuntu-latest"
-	@echo "$(DOCKER) push splitsoftware/fme-proxy:redhat-$(VERSION)"
-	@echo "$(DOCKER) push splitsoftware/fme-proxy:redhat-latest"
+	@echo "$(DOCKER) push splitsoftware/fme-proxy:latest$(IMAGE_SUFFIX)"
+	@echo "$(DOCKER) push splitsoftware/fme-proxy:$(VERSION)$(IMAGE_SUFFIX)"
+	@echo "$(DOCKER) push splitsoftware/fme-proxy:ubuntu-$(VERSION)$(IMAGE_SUFFIX)"
+	@echo "$(DOCKER) push splitsoftware/fme-proxy:ubuntu-latest$(IMAGE_SUFFIX)"
+	@echo "$(DOCKER) push splitsoftware/fme-proxy:redhat-$(VERSION)$(IMAGE_SUFFIX)"
+	@echo "$(DOCKER) push splitsoftware/fme-proxy:redhat-latest$(IMAGE_SUFFIX)"
 
 # -----------------
 
 ## test scripts
 test-scripts:
 	bash tests/scripts/test_genconf.sh
+	bash tests/scripts/test_debug_build.sh
 
 ## Smoke-test the production proxy topology against a built Red Hat image
 redhat-startup-smoke:
-	bash tests/scripts/test_redhat_startup.sh $(or $(IMAGE),fme-proxy:redhat-$(VERSION))
+	bash tests/scripts/test_redhat_startup.sh $(or $(IMAGE),fme-proxy:redhat-$(VERSION)$(IMAGE_SUFFIX))
 
 # internal use macros
 platform_str		= $(if $(PLATFORM),--platform $(PLATFORM),)

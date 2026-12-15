@@ -54,6 +54,21 @@ function test_defaults_and_simple_server() {
     assert_contain "${p1_access}" "require \"host_access_control\".fail_if_host_not_allowed(allowed_hosts)"
 }
 
+function test_connect_data_timeout_override() {
+
+    local conf=$(HP_PROXIES=p1,p2 \
+        HP_p1_PORT=3128 \
+        HP_p1_CONNECT_DATA_TIMEOUT=300 \
+        HP_p2_PORT=3129 \
+        bash "${GENCONF}")
+
+    local http=$(_get_section "${conf}" "http")
+    local p1="$(_get_named_section "${http}" "server" "p1")"
+    local p2="$(_get_named_section "${http}" "server" "p2")"
+    assert_eq "$(_get_prop "${p1}" "proxy_connect_data_timeout")" "300s" "unexpected overridden data timeout"
+    assert_eq "$(_get_prop "${p2}" "proxy_connect_data_timeout")" "120s" "unexpected default data timeout"
+}
+
 function test_mtls() {
 
     local conf=$(HP_PROXIES=p1 \
@@ -274,6 +289,7 @@ export HP_VERSION_FILE="${PROJECT_DIR}/VERSION"
 source "${SCRIPT_DIR}/assert.sh"
 
 test_defaults_and_simple_server
+test_connect_data_timeout_override
 test_tls_basic_auth
 test_plain_digest_auth
 test_mtls

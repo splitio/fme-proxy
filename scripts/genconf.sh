@@ -93,7 +93,7 @@ read -r -d '' FORWARD_PROXY_SERVER_DEFINITION <<"EOF"
         proxy_connect;
         proxy_connect_allow            {{ALLOWED_TARGET_PORTS}};
         proxy_connect_connect_timeout  10s;
-        proxy_connect_data_timeout     120s; # 2x SSE keep-alive
+        proxy_connect_data_timeout     {{CONNECT_DATA_TIMEOUT}}s;
 
 {{PROXY_THRU_BLOCK}}
 {{HOST_WHITELIST_BLOCK}}
@@ -268,13 +268,17 @@ function gen_fp_server_section() {
         resolver="8.8.8.8"
     fi
 
+    local connect_data_timeout=$(get_var "${id}" CONNECT_DATA_TIMEOUT)
+    connect_data_timeout="${connect_data_timeout:-120}"
+
     ${AWK} -v id="${id}" -v port="${port}" -v ssl="${ssl}" -v ssl_block="${ssl_block}" -v auth_block="${auth_block}" \
         -v proxy_thru_block="${proxy_thru_block}" -v resolver="${resolver}" -v target_ports="${target_ports}" \
-        -v target_whitelist_block="${target_whitelist_block}" \
+        -v target_whitelist_block="${target_whitelist_block}" -v connect_data_timeout="${connect_data_timeout}" \
         '{
             sub("{{NAME}}", id);
             sub("{{PORT}}", port);
             sub("{{ALLOWED_TARGET_PORTS}}", target_ports);
+            sub("{{CONNECT_DATA_TIMEOUT}}", connect_data_timeout);
             sub("{{SSL}}", ssl);
             sub("{{SSL_BLOCK}}", ssl_block);
             sub("{{AUTH_BLOCK}}", auth_block);

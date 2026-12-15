@@ -30,4 +30,4 @@ pipeline:
                   identifier: run_genconf_tests
                   spec:
                     shell: Bash
-                    command: bash tests/scripts/test_genconf.sh
+                    command: make test-scripts

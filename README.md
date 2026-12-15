@@ -51,6 +51,12 @@ As mentioned above, the applications supports listening on multiple ports, each 
 - Context: global
 - Maximum level of unfiltered logs
 - Default: `info`
+- The `debug` level requires a debug image variant, such as `splitsoftware/fme-proxy:redhat-&lt;version&gt;-debug` or `splitsoftware/fme-proxy:ubuntu-&lt;version&gt;-debug`. Standard images do not compile nginx debug logging.
+#### HP_&lt;server_name&gt;_CONNECT_DATA_TIMEOUT (FORWARD only)
+- Context: server-specific
+- Maximum time in seconds without data on an established CONNECT tunnel before it is closed
+- Default: `120`
+- Example: `300`
 #### HP_&lt;server_name&gt;_TYPE
 - Context: server-specific
 - Whether the proxy is of type FORWARD (default) or REVERSE

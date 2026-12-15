@@ -50,6 +50,20 @@ pipeline:
                     tags:
                       - sha-<+codebase.shortCommitSha>-amd64
                     optimize: true
+              - step:
+                  type: BuildAndPushDockerRegistry
+                  name: build_and_push_debug
+                  identifier: build_and_push_debug
+                  spec:
+                    connectorRef: dockerhub
+                    repo: splitsoftware/fme-proxy-ubuntu
+                    dockerfile: ubuntu/Dockerfile
+                    context: .
+                    buildArgs:
+                      OPENRESTY_DEBUG: --with-debug
+                    tags:
+                      - sha-<+codebase.shortCommitSha>-amd64-debug
+                    optimize: true
 
     # Build ubuntu arm64 image
     - stage:
@@ -89,6 +103,20 @@ pipeline:
                     context: .
                     tags:
                       - sha-<+codebase.shortCommitSha>-arm64
+                    optimize: true
+              - step:
+                  type: BuildAndPushDockerRegistry
+                  name: build_and_push_debug
+                  identifier: build_and_push_debug
+                  spec:
+                    connectorRef: dockerhub
+                    repo: splitsoftware/fme-proxy-ubuntu
+                    dockerfile: ubuntu/Dockerfile
+                    context: .
+                    buildArgs:
+                      OPENRESTY_DEBUG: --with-debug
+                    tags:
+                      - sha-<+codebase.shortCommitSha>-arm64-debug
                     optimize: true
 
     # Build redhat amd64 image
@@ -130,6 +158,20 @@ pipeline:
                     tags:
                       - sha-<+codebase.shortCommitSha>-amd64
                     optimize: true
+              - step:
+                  type: BuildAndPushDockerRegistry
+                  name: build_and_push_debug
+                  identifier: build_and_push_debug
+                  spec:
+                    connectorRef: dockerhub
+                    repo: splitsoftware/fme-proxy-redhat
+                    dockerfile: redhat/Dockerfile
+                    context: .
+                    buildArgs:
+                      OPENRESTY_DEBUG: --with-debug
+                    tags:
+                      - sha-<+codebase.shortCommitSha>-amd64-debug
+                    optimize: true
 
     # Build redhat arm64 image
     - stage:
@@ -169,6 +211,20 @@ pipeline:
                     context: .
                     tags:
                       - sha-<+codebase.shortCommitSha>-arm64
+                    optimize: true
+              - step:
+                  type: BuildAndPushDockerRegistry
+                  name: build_and_push_debug
+                  identifier: build_and_push_debug
+                  spec:
+                    connectorRef: dockerhub
+                    repo: splitsoftware/fme-proxy-redhat
+                    dockerfile: redhat/Dockerfile
+                    context: .
+                    buildArgs:
+                      OPENRESTY_DEBUG: --with-debug
+                    tags:
+                      - sha-<+codebase.shortCommitSha>-arm64-debug
                     optimize: true
 
     # Assemble multi-arch manifest lists and push final versioned tags
@@ -226,6 +282,15 @@ pipeline:
                         splitsoftware/fme-proxy-ubuntu:sha-${SHA}-amd64 \
                         splitsoftware/fme-proxy-ubuntu:sha-${SHA}-arm64
                       docker buildx imagetools inspect splitsoftware/fme-proxy:${VERSION}
+                      docker buildx imagetools create \
+                        -t splitsoftware/fme-proxy-ubuntu:${VERSION}-debug \
+                        -t splitsoftware/fme-proxy:${VERSION}-debug \
+                        -t splitsoftware/fme-proxy:ubuntu-${VERSION}-debug \
+                        -t splitsoftware/fme-proxy:ubuntu-latest-debug \
+                        -t splitsoftware/fme-proxy:latest-debug \
+                        splitsoftware/fme-proxy-ubuntu:sha-${SHA}-amd64-debug \
+                        splitsoftware/fme-proxy-ubuntu:sha-${SHA}-arm64-debug
+                      docker buildx imagetools inspect splitsoftware/fme-proxy:ubuntu-${VERSION}-debug
               - step:
                   type: Run
                   name: create_redhat_manifest
@@ -242,5 +307,12 @@ pipeline:
                         splitsoftware/fme-proxy-redhat:sha-${SHA}-amd64 \
                         splitsoftware/fme-proxy-redhat:sha-${SHA}-arm64
                       docker buildx imagetools inspect splitsoftware/fme-proxy:redhat-${VERSION}
+                      docker buildx imagetools create \
+                        -t splitsoftware/fme-proxy-redhat:${VERSION}-debug \
+                        -t splitsoftware/fme-proxy:redhat-${VERSION}-debug \
+                        -t splitsoftware/fme-proxy:redhat-latest-debug \
+                        splitsoftware/fme-proxy-redhat:sha-${SHA}-amd64-debug \
+                        splitsoftware/fme-proxy-redhat:sha-${SHA}-arm64-debug
+                      docker buildx imagetools inspect splitsoftware/fme-proxy:redhat-${VERSION}-debug
         when:
           pipelineStatus: Success

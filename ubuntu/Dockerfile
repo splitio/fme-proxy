@@ -8,6 +8,8 @@ ARG BASE_IMAGE=ubuntu:26.04
 
 FROM ${BASE_IMAGE} AS builder
 
+ARG OPENRESTY_DEBUG=""
+
 ENV OPENRESTY_VERSION="1.27.1.2"
 ENV OPENRESTY_NGINX_CORE_VERSION="1.27.1"
 ENV OPENRESTY_NGX_CONNECT_PATCH_VERSION="102101"
@@ -69,6 +71,7 @@ COPY ngx_http_proxy_thru_module /tmp/openresty/ngx_http_proxy_thru_module
 # build openresty with support for modules above
 WORKDIR /tmp/openresty/openresty-${OPENRESTY_VERSION}
 RUN ./configure \
+    ${OPENRESTY_DEBUG} \
     --with-http_stub_status_module \
     --add-module=../ngx_http_proxy_connect_module \
     --add-module=../ngx_http_proxy_thru_module \

@@ -9,6 +9,8 @@ ARG BASE_IMAGE=redhat/ubi10-minimal:10.3-1795196920
 
 FROM ${BASE_IMAGE} AS builder
 
+ARG OPENRESTY_DEBUG=""
+
 ENV OPENRESTY_VERSION="1.27.1.2"
 ENV OPENRESTY_NGINX_CORE_VERSION="1.27.1"
 ENV OPENRESTY_NGX_CONNECT_PATCH_VERSION="102101"
@@ -93,6 +95,7 @@ RUN tar xvzf openresty-${OPENRESTY_VERSION}.tar.gz
 
 WORKDIR /tmp/openresty/openresty-${OPENRESTY_VERSION}
 RUN ./configure \
+    ${OPENRESTY_DEBUG} \
     --prefix=/usr \
     --with-http_stub_status_module \
     --with-pcre=/tmp/openresty/pcre2-${PCRE2_VERSION} \
