@@ -5,7 +5,7 @@
 # the builder's libc and then executed on the runner's. Building on ubi10 while
 # running on ubi10-minimal is what produced the glibc malloc abort in LuaJIT at
 # deploy time -- the minimal image was never the problem, the mismatch was.
-ARG BASE_IMAGE=redhat/ubi10-minimal:10.3-1795196920
+ARG BASE_IMAGE=redhat/ubi10-minimal:10.3-1797228972
 
 FROM ${BASE_IMAGE} AS builder
 
