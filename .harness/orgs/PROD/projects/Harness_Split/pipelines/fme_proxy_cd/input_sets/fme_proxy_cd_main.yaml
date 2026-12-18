@@ -12,3 +12,7 @@ inputSet:
             type: branch
             spec:
               branch: <+trigger.branch>
+    variables:
+      - name: publish_debug_images
+        type: String
+        value: "false"

@@ -22,7 +22,9 @@ function test_defaults_and_simple_server() {
     local http=$(_get_section "${conf}" "http")
     assert_eq "$(_get_prop "${http}" "include")" "/opt/openresty/conf/mime.types" "unexpected mime.types"
     assert_eq "$(_get_prop "${http}" "default_type")"  "application/octet-stream" "unexpected default_type"
-    assert_eq "$(_get_prop "${http}" "access_log")" "/var/log/nginx/access.log" "unexpected access_log"
+    assert_eq "$(_get_prop "${http}" "access_log")" "/var/log/nginx/access.log extended" "unexpected access_log"
+    assert_contain "${http}" "log_format extended" "missing extended log_format"
+    assert_contain "${http}" "first_byte_t=\$proxy_connect_first_byte_time" "extended log_format lacks tunnel first-byte time"
     assert_eq "$(_get_prop "${http}" "client_body_temp_path")" "/tmp/client_body_temp" "unexpected client_body_temp_path"
     assert_eq "$(_get_prop "${http}" "proxy_temp_path")" "/tmp/proxy_temp" "unexpected proxy_temp_path"
     assert_eq "$(_get_prop "${http}" "fastcgi_temp_path")" "/tmp/fastcgi_temp" "unexpected fastcgi_temp_path"
@@ -67,6 +69,28 @@ function test_connect_data_timeout_override() {
     local p2="$(_get_named_section "${http}" "server" "p2")"
     assert_eq "$(_get_prop "${p1}" "proxy_connect_data_timeout")" "300s" "unexpected overridden data timeout"
     assert_eq "$(_get_prop "${p2}" "proxy_connect_data_timeout")" "120s" "unexpected default data timeout"
+}
+
+function test_connect_data_timeout_rejects_invalid_values() {
+
+    local value rc
+    for value in 300s 5m 0 -1 abc "300; x" -n -e -E; do
+        rc=0
+        HP_PROXIES=p1 HP_p1_PORT=3128 HP_p1_CONNECT_DATA_TIMEOUT="${value}" \
+            bash "${GENCONF}" > /dev/null 2>&1 || rc=$?
+        assert_eq "${rc}" "103" "CONNECT_DATA_TIMEOUT='${value}' must be rejected"
+    done
+}
+
+function test_access_log_format() {
+
+    local conf=$(HP_PROXIES=p1 HP_p1_PORT=3128 HP_ACCESS_LOG_FORMAT=combined bash "${GENCONF}")
+    local http=$(_get_section "${conf}" "http")
+    assert_eq "$(_get_prop "${http}" "access_log")" "/var/log/nginx/access.log combined" "unexpected access_log"
+
+    local rc=0
+    HP_PROXIES=p1 HP_p1_PORT=3128 HP_ACCESS_LOG_FORMAT=bogus bash "${GENCONF}" > /dev/null 2>&1 || rc=$?
+    assert_eq "${rc}" "104" "invalid HP_ACCESS_LOG_FORMAT must be rejected"
 }
 
 function test_mtls() {
@@ -290,6 +314,8 @@ source "${SCRIPT_DIR}/assert.sh"
 
 test_defaults_and_simple_server
 test_connect_data_timeout_override
+test_connect_data_timeout_rejects_invalid_values
+test_access_log_format
 test_tls_basic_auth
 test_plain_digest_auth
 test_mtls

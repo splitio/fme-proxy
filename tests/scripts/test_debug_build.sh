@@ -36,3 +36,8 @@ done
 debug_release=$(make -n --no-print-directory images_release DEBUG=1)
 assert_contain "${debug_release}" "splitsoftware/fme-proxy:redhat-${VERSION}-debug" "missing Red Hat debug release tag"
 assert_contain "${debug_release}" "splitsoftware/fme-proxy:ubuntu-${VERSION}-debug" "missing Ubuntu debug release tag"
+assert_not_contain "${debug_release}" "latest" "debug release must not publish floating latest tags"
+
+standard_release=$(make -n --no-print-directory images_release)
+assert_contain "${standard_release}" "-t splitsoftware/fme-proxy:latest " "standard release lost the latest tag"
+assert_contain "${standard_release}" "-t splitsoftware/fme-proxy:redhat-latest " "standard release lost the redhat-latest tag"

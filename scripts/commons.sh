@@ -4,7 +4,7 @@
 
 function get_var() {
     local var="HP_${1}_${2}"
-    echo -n ${!var}
+    printf '%s' "${!var}"
 }
 
 function log_error() {

@@ -51,10 +51,24 @@ As mentioned above, the applications supports listening on multiple ports, each 
 - Context: global
 - Maximum level of unfiltered logs
 - Default: `info`
-- The `debug` level requires a debug image variant, such as `splitsoftware/fme-proxy:redhat-&lt;version&gt;-debug` or `splitsoftware/fme-proxy:ubuntu-&lt;version&gt;-debug`. Standard images do not compile nginx debug logging.
+- The `debug` level requires a debug image variant, such as `splitsoftware/fme-proxy:redhat-&lt;version&gt;-debug` or `splitsoftware/fme-proxy:ubuntu-&lt;version&gt;-debug`. Standard images do not compile nginx debug logging. Debug output is very verbose: enable it only for a short troubleshooting window, never as a permanent setting.
+- At the default `info` level, the error log already reports chained-proxy (`PROXY_THRU`) and tunnel failures without a debug image: non-200 replies from the chained proxy (`chained CONNECT request returned <code>`), TLS/certificate errors, connection resets (`recv() failed (104: Connection reset by peer)`) and idle timeouts (`proxy_connect: connection timed out ... while proxying connection`). A clean close by the upstream is not logged in the error log; use the `extended` access log fields below to detect it.
+#### HP_ACCESS_LOG_FORMAT
+- Context: global
+- Access log format: `extended` or `combined`
+- Default: `extended`
+- `extended` is nginx's `combined` format followed by CONNECT tunnel diagnostics:
+  - `rt`: total request/tunnel lifetime in seconds
+  - `bs`: bytes sent to the client
+  - `connect_addr`: address dialed for the tunnel (the chained proxy when `PROXY_THRU` is set)
+  - `resolve_t` / `connect_t`: DNS resolution and TCP connect time
+  - `first_byte_t`: time until the first byte came back through the tunnel; `-` means nothing was ever received from upstream
+- Example: a tunnel that logs `200`, `bs=59` and `first_byte_t=-` was accepted by the upstream, but no upstream data arrived before the tunnel closed. `rt` alone cannot identify which side closed it; correlate the error log and client/upstream observations. An `rt` close to `CONNECT_DATA_TIMEOUT` indicates that the tunnel went idle until the timeout fired.
+- Set `combined` if your log pipeline cannot handle the extra trailing fields.
 #### HP_&lt;server_name&gt;_CONNECT_DATA_TIMEOUT (FORWARD only)
 - Context: server-specific
 - Maximum time in seconds without data on an established CONNECT tunnel before it is closed
+- Must be a positive integer (seconds, without unit suffix); any other value aborts startup
 - Default: `120`
 - Example: `300`
 #### HP_&lt;server_name&gt;_TYPE

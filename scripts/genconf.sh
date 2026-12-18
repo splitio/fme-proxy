@@ -4,6 +4,8 @@
 readonly ERR_NO_SERVERS=100
 readonly ERR_NO_PORT=101
 readonly ERR_INVALID_PROXY_TYPE=102
+readonly ERR_INVALID_CONNECT_DATA_TIMEOUT=103
+readonly ERR_INVALID_ACCESS_LOG_FORMAT=104
 readonly ERR_SSL_NO_KEY=110
 readonly ERR_SSL_NO_CERT=111
 readonly ERR_SSL_NO_CLIENT_CERT=112
@@ -40,7 +42,17 @@ http {
 
     include       /opt/openresty/conf/mime.types;
     default_type  application/octet-stream;
-    access_log /var/log/nginx/access.log;
+
+    # "combined" plus CONNECT tunnel diagnostics. For CONNECT requests:
+    #   rt / bs          total tunnel lifetime (s) / bytes sent to the client
+    #   connect_addr     address dialed (the chained proxy when PROXY_THRU is set)
+    #   first_byte_t     time until the first byte came back through the tunnel; "-" means none ever did
+    log_format extended '$remote_addr - $remote_user [$time_local] "$request" '
+                        '$status $body_bytes_sent "$http_referer" "$http_user_agent" '
+                        'rt=$request_time bs=$bytes_sent '
+                        'connect_addr=$connect_addr resolve_t=$proxy_connect_resolve_time '
+                        'connect_t=$proxy_connect_connect_time first_byte_t=$proxy_connect_first_byte_time';
+    access_log /var/log/nginx/access.log {{ACCESS_LOG_FORMAT}};
 
     client_body_temp_path /tmp/client_body_temp;
     proxy_temp_path /tmp/proxy_temp;
@@ -270,6 +282,10 @@ function gen_fp_server_section() {
 
     local connect_data_timeout=$(get_var "${id}" CONNECT_DATA_TIMEOUT)
     connect_data_timeout="${connect_data_timeout:-120}"
+    if [[ ! "${connect_data_timeout}" =~ ^[1-9][0-9]*$ ]]; then
+        log_error "Server '${id}' has invalid CONNECT_DATA_TIMEOUT '${connect_data_timeout}': must be a positive integer number of seconds. Aborting"
+        return "${ERR_INVALID_CONNECT_DATA_TIMEOUT}"
+    fi
 
     ${AWK} -v id="${id}" -v port="${port}" -v ssl="${ssl}" -v ssl_block="${ssl_block}" -v auth_block="${auth_block}" \
         -v proxy_thru_block="${proxy_thru_block}" -v resolver="${resolver}" -v target_ports="${target_ports}" \
@@ -570,6 +586,15 @@ while read -r -d ',' sid; do
     fi
 done <<< "${HP_PROXIES},"
 
+access_log_format="${HP_ACCESS_LOG_FORMAT:-extended}"
+case "${access_log_format}" in
+    extended|combined) ;;
+    *)
+        log_error "HP_ACCESS_LOG_FORMAT must be 'extended' or 'combined', got '${access_log_format}'. Aborting"
+        exit "${ERR_INVALID_ACCESS_LOG_FORMAT}"
+        ;;
+esac
+
 whitelist_init=$(gen_target_whitelist_init_block)
 if [ ${ret} -ne 0 ]; then
     exit ${ret}
@@ -582,6 +607,7 @@ ${AWK} \
     -v servers="${server_definitions}" \
     -v whinit="${whitelist_init}" \
     -v loglevel="${HP_LOG_LEVEL:-info}" \
+    -v access_log_format="${access_log_format}" \
     -v stats_block="$(gen_stats_block)" \
     '{
         sub("{{VERSION}}",version);
@@ -590,6 +616,7 @@ ${AWK} \
         sub("{{SERVER_DEFINITIONS}}",servers);
         sub("{{TARGET_WHITELIST_INIT_BLOCK}}", whinit); 
         sub("{{LOG_LEVEL}}", loglevel);
+        sub("{{ACCESS_LOG_FORMAT}}", access_log_format);
         sub("{{STATS_SERVER}}", stats_block);
     };1' \
     <<< "${BASE_CONF}"

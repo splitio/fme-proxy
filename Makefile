@@ -5,6 +5,8 @@ DEBUG ?= false
 DEBUG_ENABLED = $(filter 1,$(DEBUG))
 OPENRESTY_DEBUG = $(if $(DEBUG_ENABLED),--with-debug,)
 IMAGE_SUFFIX = $(if $(DEBUG_ENABLED),-debug,)
+# debug images get versioned tags only, never a floating "latest"
+latest_tag = $(if $(DEBUG_ENABLED),,-t splitsoftware/fme-proxy:$(1))
 PLATFORM ?= linux/arm64/v8,linux/amd64
 LOCAL_PLAIN_PORT ?= 3127
 LOCAL_TLS_PORT ?= 3128
@@ -142,8 +144,8 @@ images_release: proxy-thru
 		--pull \
 		--platform $(PLATFORM) \
 		--build-arg OPENRESTY_DEBUG="$(OPENRESTY_DEBUG)" \
-		-t splitsoftware/fme-proxy:latest$(IMAGE_SUFFIX) \
-		-t splitsoftware/fme-proxy:ubuntu-latest$(IMAGE_SUFFIX) \
+		$(call latest_tag,latest) \
+		$(call latest_tag,ubuntu-latest) \
 		-t splitsoftware/fme-proxy:$(VERSION)$(IMAGE_SUFFIX) \
 		-t splitsoftware/fme-proxy:ubuntu-$(VERSION)$(IMAGE_SUFFIX) \
 		--push \
@@ -153,17 +155,17 @@ images_release: proxy-thru
 		--pull \
 		--platform $(PLATFORM) \
 		--build-arg OPENRESTY_DEBUG="$(OPENRESTY_DEBUG)" \
-		-t splitsoftware/fme-proxy:redhat-latest$(IMAGE_SUFFIX) \
+		$(call latest_tag,redhat-latest) \
 		-t splitsoftware/fme-proxy:redhat-$(VERSION)$(IMAGE_SUFFIX) \
 		--push \
 		-f redhat/Dockerfile .
 	@echo "Images created. Make sure everything works ok, and then run the following commands to push them."
-	@echo "$(DOCKER) push splitsoftware/fme-proxy:latest$(IMAGE_SUFFIX)"
 	@echo "$(DOCKER) push splitsoftware/fme-proxy:$(VERSION)$(IMAGE_SUFFIX)"
 	@echo "$(DOCKER) push splitsoftware/fme-proxy:ubuntu-$(VERSION)$(IMAGE_SUFFIX)"
-	@echo "$(DOCKER) push splitsoftware/fme-proxy:ubuntu-latest$(IMAGE_SUFFIX)"
 	@echo "$(DOCKER) push splitsoftware/fme-proxy:redhat-$(VERSION)$(IMAGE_SUFFIX)"
-	@echo "$(DOCKER) push splitsoftware/fme-proxy:redhat-latest$(IMAGE_SUFFIX)"
+	$(if $(DEBUG_ENABLED),,@echo "$(DOCKER) push splitsoftware/fme-proxy:latest")
+	$(if $(DEBUG_ENABLED),,@echo "$(DOCKER) push splitsoftware/fme-proxy:ubuntu-latest")
+	$(if $(DEBUG_ENABLED),,@echo "$(DOCKER) push splitsoftware/fme-proxy:redhat-latest")
 
 # -----------------
 
