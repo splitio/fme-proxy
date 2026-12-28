@@ -33,9 +33,9 @@ pipeline:
                     repoName: ngx_http_proxy_thru_module
                     cloneDirectory: ngx_http_proxy_thru_module
                     build:
-                      type: commitSha
+                      type: tag
                       spec:
-                        commitSha: 67c12b1ed3f9325b80619d6924965372c9525905
+                        tag: 2.0.0-rc3
               - step:
                   type: BuildAndPushECR
                   name: build_and_push
@@ -76,9 +76,9 @@ pipeline:
                     repoName: ngx_http_proxy_thru_module
                     cloneDirectory: ngx_http_proxy_thru_module
                     build:
-                      type: commitSha
+                      type: tag
                       spec:
-                        commitSha: 67c12b1ed3f9325b80619d6924965372c9525905
+                        tag: 2.0.0-rc3
               - step:
                   type: BuildAndPushECR
                   name: build_and_push
@@ -119,9 +119,9 @@ pipeline:
                     repoName: ngx_http_proxy_thru_module
                     cloneDirectory: ngx_http_proxy_thru_module
                     build:
-                      type: commitSha
+                      type: tag
                       spec:
-                        commitSha: 67c12b1ed3f9325b80619d6924965372c9525905
+                        tag: 2.0.0-rc3
               - step:
                   type: BuildAndPushECR
                   name: build_and_push
@@ -162,9 +162,9 @@ pipeline:
                     repoName: ngx_http_proxy_thru_module
                     cloneDirectory: ngx_http_proxy_thru_module
                     build:
-                      type: commitSha
+                      type: tag
                       spec:
-                        commitSha: 67c12b1ed3f9325b80619d6924965372c9525905
+                        tag: 2.0.0-rc3
               - step:
                   type: BuildAndPushECR
                   name: build_and_push

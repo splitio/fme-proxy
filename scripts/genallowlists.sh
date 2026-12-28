@@ -24,7 +24,7 @@ function generate_host_whitelist() {
     local id="${1}"
 
     local allowed_raw=$(get_var "${id}" ALLOWED_TARGETS)
-    [ "${allowed_raw}" == "\*" ] && return "${RET_ALLOW_ALL}"
+    [ "${allowed_raw}" = "*" ] && return "${RET_ALLOW_ALL}"
 
     if [ -z "${allowed_raw}" ]; then
         allowed_raw="${DEFAULT_ALLOWED_TARGETS}"

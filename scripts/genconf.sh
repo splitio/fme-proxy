@@ -11,7 +11,7 @@ readonly ERR_SSL_NO_CERT=111
 readonly ERR_SSL_NO_CLIENT_CERT=112
 readonly ERR_AUTH_INVALID_SCHEME=120
 readonly ERR_AUTH_NO_BASIC_PASSWD=121
-readonly ERR_AUTH_NO_DIGEST_PASSWD=123
+readonly ERR_AUTH_NO_DIGEST_PASSWD=122
 readonly ERR_AUTH_NO_BEARER_JWKS=123
 readonly ERR_THRU_NO_PROXY_CACERT=130
 readonly ERR_RP_INVALID_SCHEME=150
@@ -45,13 +45,24 @@ http {
 
     # "combined" plus CONNECT tunnel diagnostics. For CONNECT requests:
     #   rt / bs          total tunnel lifetime (s) / bytes sent to the client
-    #   connect_addr     address dialed (the chained proxy when PROXY_THRU is set)
-    #   first_byte_t     time until the first byte came back through the tunnel; "-" means none ever did
+    #   connect_addr     address dialed by tunnel_pass
+    #   connect_t        time to connect to connect_addr (s)
+    #   br               bytes that came back through the tunnel; 0 means none ever did
+    # The upstream fields come from tunnel_pass. Forward servers with PROXY_THRU
+    # tunnel through the proxy_thru module instead and log with extended_thru,
+    # where the same fields come from proxy_thru: connect_addr is the next
+    # forward proxy, connect_t covers TCP (and TLS) connect plus its CONNECT
+    # exchange, and both are "-" when the tunnel never got established.
     log_format extended '$remote_addr - $remote_user [$time_local] "$request" '
                         '$status $body_bytes_sent "$http_referer" "$http_user_agent" '
                         'rt=$request_time bs=$bytes_sent '
-                        'connect_addr=$connect_addr resolve_t=$proxy_connect_resolve_time '
-                        'connect_t=$proxy_connect_connect_time first_byte_t=$proxy_connect_first_byte_time';
+                        'connect_addr=$upstream_addr connect_t=$upstream_connect_time '
+                        'br=$upstream_bytes_received';
+    log_format extended_thru '$remote_addr - $remote_user [$time_local] "$request" '
+                        '$status $body_bytes_sent "$http_referer" "$http_user_agent" '
+                        'rt=$request_time bs=$bytes_sent '
+                        'connect_addr=$proxy_thru_addr connect_t=$proxy_thru_connect_time '
+                        'br=$proxy_thru_bytes_received';
     access_log /var/log/nginx/access.log {{ACCESS_LOG_FORMAT}};
 
     client_body_temp_path /tmp/client_body_temp;
@@ -68,7 +79,16 @@ http {
     lua_package_path "/etc/nginx/lua/?.lua;/opt/openresty/lua/?.lua;;";
 {{TARGET_WHITELIST_INIT_BLOCK}}
 
-    error_page 400 401 402 403 404 405 406 500 501 502 503 /error.html;
+    error_page 400 =400 /error.html;
+    error_page 402 =402 /error.html;
+    error_page 403 =403 /error.html;
+    error_page 404 =404 /error.html;
+    error_page 405 =405 /error.html;
+    error_page 406 =406 /error.html;
+    error_page 500 =500 /error.html;
+    error_page 501 =501 /error.html;
+    error_page 502 =502 /error.html;
+    error_page 503 =503 /error.html;
 
     # version 
     server {
@@ -81,6 +101,7 @@ http {
         root /var/www;
 
     }
+{{PORT_ALLOW_MAPS}}
 {{SERVER_DEFINITIONS}}
 
 {{STATS_SERVER}}
@@ -102,18 +123,36 @@ read -r -d '' FORWARD_PROXY_SERVER_DEFINITION <<"EOF"
         resolver                       {{RESOLVER}} ipv6=off;
     
         # forward proxy for CONNECT requests
-        proxy_connect;
-        proxy_connect_allow            {{ALLOWED_TARGET_PORTS}};
-        proxy_connect_connect_timeout  10s;
-        proxy_connect_data_timeout     {{CONNECT_DATA_TIMEOUT}}s;
-
+{{CONNECT_BLOCK}}
 {{PROXY_THRU_BLOCK}}
 {{HOST_WHITELIST_BLOCK}}
 
-        location / {
+        location = /error.html {
+            internal;
         }
 
     }
+EOF
+
+# ALLOWED_TARGET_PORTS check for CONNECT, used with tunnel_pass and, on
+# PROXY_THRU servers, in front of the proxy_thru module's CONNECT handler
+read -r -d '' CONNECT_PORT_CHECK_BLOCK <<"EOF"
+        if ($fme_allow_port_{{NAME}} != 1) {
+            return 403;
+        }
+EOF
+
+read -r -d '' TUNNEL_PASS_BLOCK <<"EOF"
+{{CONNECT_PORT_CHECK_BLOCK}}
+        tunnel_connect_timeout  10s;
+        tunnel_read_timeout     {{CONNECT_DATA_TIMEOUT}}s;
+        tunnel_send_timeout     {{CONNECT_DATA_TIMEOUT}}s;
+        tunnel_pass;
+EOF
+
+read -r -d '' PROXY_THRU_CONNECT_BLOCK <<"EOF"
+{{CONNECT_PORT_CHECK_BLOCK}}
+        proxy_thru_data_timeout {{CONNECT_DATA_TIMEOUT}}s;
 EOF
 
 read -r -d '' REVERSE_PROXY_SERVER_DEFINITION <<"EOF"
@@ -137,6 +176,10 @@ read -r -d '' REVERSE_PROXY_SERVER_DEFINITION <<"EOF"
 
 
         location / {
+        }
+
+        location = /error.html {
+            internal;
         }
 
     }
@@ -237,6 +280,9 @@ IFS=${IFS_BAK}
 
 ############## internal functions
 
+# Generates the forward proxy server block of server `${1}`.
+# Returns its results through globals, not stdout: it appends to `port_allow_maps` and sets
+# `__fp_section`. Call it directly, never through $(...): a subshell would silently lose both.
 function gen_fp_server_section() {
     local id="${1}"
 
@@ -251,7 +297,7 @@ function gen_fp_server_section() {
 
     local target_whitelist_block=""
     local target_whitelist_raw=$(get_var "${id}" ALLOWED_TARGETS)
-    if [[ ${target_whitelist_block} != "*" ]]; then
+    if [[ "${target_whitelist_raw}" != "*" ]]; then
         target_whitelist_block=$(${AWK} -v name="${id}" '{ sub("{{NAME}}", name); };1' <<< "${TARGET_WHITELIST_BLOCK}")
     fi
 
@@ -265,12 +311,17 @@ function gen_fp_server_section() {
         fi
     fi
 
-    local auth_block=$(gen_auth_block ${id}); ret=${?}
+    # declare first: in "local x=$(f)", $? is the status of local, always 0,
+    # so a failing generator used to be ignored and the server came out
+    # without auth (or without proxy_thru)
+    local auth_block
+    auth_block=$(gen_auth_block ${id}); ret=${?}
     if [ ${ret} -ne 0 ]; then
         return "${ret}"
     fi
 
-    local proxy_thru_block=$(gen_proxy_thru_block "${id}"); ret=${?}
+    local proxy_thru_block
+    proxy_thru_block=$(gen_proxy_thru_block "${id}"); ret=${?}
     if [ ${ret} -ne 0 ]; then
         return "${ret}"
     fi
@@ -287,21 +338,50 @@ function gen_fp_server_section() {
         return "${ERR_INVALID_CONNECT_DATA_TIMEOUT}"
     fi
 
-    ${AWK} -v id="${id}" -v port="${port}" -v ssl="${ssl}" -v ssl_block="${ssl_block}" -v auth_block="${auth_block}" \
-        -v proxy_thru_block="${proxy_thru_block}" -v resolver="${resolver}" -v target_ports="${target_ports}" \
-        -v target_whitelist_block="${target_whitelist_block}" -v connect_data_timeout="${connect_data_timeout}" \
+    local port_check_block=$(${AWK} -v name="${id}" '{ sub("{{NAME}}", name); };1' <<< "${CONNECT_PORT_CHECK_BLOCK}")
+
+    local connect_block=""
+    if [ -z "${proxy_thru_block}" ]; then
+        connect_block=$(${AWK} -v connect_data_timeout="${connect_data_timeout}" -v port_check="${port_check_block}" \
+            '{ sub("{{CONNECT_PORT_CHECK_BLOCK}}", port_check); gsub("{{CONNECT_DATA_TIMEOUT}}", connect_data_timeout); };1' <<< "${TUNNEL_PASS_BLOCK}")
+    else
+        # The proxy_thru module answers CONNECT here itself: it has no port
+        # restriction of its own (proxy_connect_allow did this on 1.27), and
+        # proxy_thru_data_timeout replaces proxy_connect_data_timeout
+        connect_block=$(${AWK} -v connect_data_timeout="${connect_data_timeout}" -v port_check="${port_check_block}" \
+            '{ sub("{{CONNECT_PORT_CHECK_BLOCK}}", port_check); gsub("{{CONNECT_DATA_TIMEOUT}}", connect_data_timeout); };1' <<< "${PROXY_THRU_CONNECT_BLOCK}")
+    fi
+
+    local map_entries=""
+    local p
+    for p in ${target_ports}; do
+        map_entries="${map_entries}        ${p} 1;\n"
+    done
+    # Append to caller's accumulator (must not be invoked via command substitution)
+    port_allow_maps="${port_allow_maps}\n    map \$request_port \$fme_allow_port_${id} {\n${map_entries}    }\n"
+
+    # Forward servers that tunnel through proxy_thru log its tunnel fields
+    # instead of tunnel_pass's, which would always be "-" there
+    if [ -n "${proxy_thru_block}" ] && [ "${access_log_format}" = "extended" ]; then
+        proxy_thru_block="${proxy_thru_block}
+        access_log /var/log/nginx/access.log extended_thru;"
+    fi
+
+    __fp_section=$(${AWK} -v id="${id}" -v port="${port}" -v ssl="${ssl}" -v ssl_block="${ssl_block}" -v auth_block="${auth_block}" \
+        -v proxy_thru_block="${proxy_thru_block}" -v resolver="${resolver}" \
+        -v connect_block="${connect_block}" \
+        -v target_whitelist_block="${target_whitelist_block}" \
         '{
             sub("{{NAME}}", id);
             sub("{{PORT}}", port);
-            sub("{{ALLOWED_TARGET_PORTS}}", target_ports);
-            sub("{{CONNECT_DATA_TIMEOUT}}", connect_data_timeout);
             sub("{{SSL}}", ssl);
             sub("{{SSL_BLOCK}}", ssl_block);
             sub("{{AUTH_BLOCK}}", auth_block);
+            sub("{{CONNECT_BLOCK}}", connect_block);
             sub("{{PROXY_THRU_BLOCK}}", proxy_thru_block);
             sub("{{RESOLVER}}", resolver);
             sub("{{HOST_WHITELIST_BLOCK}}", target_whitelist_block);
-        };1' <<< "${FORWARD_PROXY_SERVER_DEFINITION}"
+        };1' <<< "${FORWARD_PROXY_SERVER_DEFINITION}")
 }
 
 function get_loc_fn() {
@@ -317,6 +397,7 @@ function get_loc_fn() {
             printf "%s\n" "${RP_PRESETS_PATH}/${loc_value}.jsonl"
             ;;
         *)
+            log_error "Location '${loc_definition}' has an unknown scheme '${loc_scheme}': must be CUSTOM:<file> or PRESET:<name>. Aborting"
             return "${ERR_RP_INVALID_SCHEME}"
             ;;
     esac
@@ -339,7 +420,8 @@ function gen_rp_server_section() {
         fi
     fi
 
-    local proxy_thru_block=$(gen_proxy_thru_block "${id}"); ret=${?}
+    local proxy_thru_block
+    proxy_thru_block=$(gen_proxy_thru_block "${id}"); ret=${?}
     if [ ${ret} -ne 0 ]; then
         return "${ret}"
     fi
@@ -432,11 +514,11 @@ function gen_proxy_thru_block() {
 function gen_proxy_thru_ssl_block() {
     id="${1}"
     [[ -z $(get_var "${id}" PROXY_THRU_CA_CERT) ]] && \
-        log_error "CA cert for nested proxy verification is mandatory is proxy thru ssl is enabled" && \
+        log_error "Server '${id}' has PROXY_THRU_SSL enabled but no PROXY_THRU_CA_CERT to verify the forward proxy. Aborting" && \
         return "${ERR_THRU_NO_PROXY_CACERT}"
 
     ssl_cert=$(get_var "${id}" PROXY_THRU_CA_CERT)
-    ${AWK} -v certificate="${ssl_cert}" \ 
+    ${AWK} -v certificate="${ssl_cert}" \
         '{ sub("{{PROXY_THRU_SSL_CERT}}", certificate); };1' \
         <<< "${PROXY_THRU_SSL_BLOCK}"
 }
@@ -447,32 +529,32 @@ function gen_auth_block() {
     case "${scheme}" in
         basic)
             fn="$(get_var ${id} AUTH_BASIC_PASSWD)"
-            [ -z "${fn}" ] && log_error "PASSWD file is mandatory for basic auth in server '${id}'" && return "${ERR_AUTH_NO_BASIC_PASSWD}"
+            [ -z "${fn}" ] && log_error "Server '${id}' uses basic auth but has no AUTH_BASIC_PASSWD file. Aborting" && return "${ERR_AUTH_NO_BASIC_PASSWD}"
             ${AWK} -v fn="${fn}" '{sub("{{BASIC_AUTH_PASSWD}}", fn)};1' <<< "${BASIC_AUTH_BLOCK}"
             ;;
         digest)
             fn="$(get_var ${id} AUTH_DIGEST_PASSWD)"
-            [ -z "${fn}" ] && log_error "PASSWD file is mandatory for digest auth in server '${id}'" && return "${ERR_AUTH_NO_DIGEST_PASSWD}"
+            [ -z "${fn}" ] && log_error "Server '${id}' uses digest auth but has no AUTH_DIGEST_PASSWD file. Aborting" && return "${ERR_AUTH_NO_DIGEST_PASSWD}"
             ${AWK} -v fn="${fn}" '{sub("{{DIGEST_AUTH_PASSWD}}", fn)};1' <<< "${DIGEST_AUTH_BLOCK}"
             ;;
         bearer)
             fn="$(get_var ${id} AUTH_BEARER_JWKS)"
-            [ -z "${fn}" ] && log_error "JWKS file is mandatory for bearer auth in server '${id}'" && return "${ERR_AUTH_NO_BEARER_JWKS}"
+            [ -z "${fn}" ] && log_error "Server '${id}' uses bearer auth but has no AUTH_BEARER_JWKS file. Aborting" && return "${ERR_AUTH_NO_BEARER_JWKS}"
             ${AWK} -v fn="${fn}" '{sub("{{BEARER_AUTH_JWKS}}", fn)};1' <<< "${BEARER_AUTH_BLOCK}"
             ;;
         "")
             # No auth scheme, empty string is fine
             ;;
         *)
-            log_error "invalid auth scheme: '${scheme}' in server '${id}'" && return "${ERR_AUTH_INVALID_SCHEME}"
+            log_error "Server '${id}' has invalid AUTH '${scheme}': must be basic, digest or bearer. Aborting" && return "${ERR_AUTH_INVALID_SCHEME}"
     esac
 }
 
 function gen_target_whitelist_init_block() {
     local statements=""
     while read -r -d ',' sid; do
-        local allowed_targets=$(get_var ALLOWED_TARGETS)
-        if [ "${allowed_targets}" != "\*" ]; then
+        local allowed_targets=$(get_var "${sid}" ALLOWED_TARGETS)
+        if [ "${allowed_targets}" != "*" ]; then
             statements="${statements}        require \"host_whitelist_${sid}\"\n"
         fi
     done <<< "${HP_PROXIES},"
@@ -502,7 +584,10 @@ function gen_loc_list() {
 
     local locations_fn="${1}"
 
-    [ ! -f "${locations_fn}" ] && return "${ERR_RP_FILE_NOT_FOUND}"
+    if [ ! -f "${locations_fn}" ]; then
+        log_error "Locations file '${locations_fn}' not found. Aborting"
+        return "${ERR_RP_FILE_NOT_FOUND}"
+    fi
 
     local pthru="${2}"
     if [ ! -z "${pthru}" ]; then
@@ -569,23 +654,8 @@ source "${SCRIPT_DIR}/commons.sh"
 [ -z "${HP_PROXIES}" ] && log_error "HP_PROXIES is mandatory and must be a comma-separated list of proxy server names/identifiers" && exit "${ERR_NO_SERVERS}"
 
 server_definitions=""
-while read -r -d ',' sid; do
-    case $(get_var ${sid} TYPE) in
-        FORWARD|"") # default
-            server_definitions="${server_definitions}\n$(gen_fp_server_section ${sid})"; ret=${?}
-            ;;
-        REVERSE)
-            server_definitions="${server_definitions}\n$(gen_rp_server_section ${sid})"; ret=${?}
-            ;;
-        *)
-            exit ${ERR_INVALID_PROXY_TYPE}
-            ;;
-    esac
-    if [ ${ret} -ne 0 ]; then
-        exit ${ret}
-    fi
-done <<< "${HP_PROXIES},"
-
+port_allow_maps=""
+# validated before the servers: forward servers pick their log format from it
 access_log_format="${HP_ACCESS_LOG_FORMAT:-extended}"
 case "${access_log_format}" in
     extended|combined) ;;
@@ -594,6 +664,27 @@ case "${access_log_format}" in
         exit "${ERR_INVALID_ACCESS_LOG_FORMAT}"
         ;;
 esac
+
+while read -r -d ',' sid; do
+    case $(get_var ${sid} TYPE) in
+        FORWARD|"") # default
+            # Call directly (not via $()) so port_allow_maps accumulator persists
+            __fp_section=""
+            gen_fp_server_section ${sid}; ret=${?}
+            server_definitions="${server_definitions}\n${__fp_section}"
+            ;;
+        REVERSE)
+            server_definitions="${server_definitions}\n$(gen_rp_server_section ${sid})"; ret=${?}
+            ;;
+        *)
+            log_error "Server '${sid}' has invalid TYPE '$(get_var ${sid} TYPE)': must be FORWARD or REVERSE. Aborting"
+            exit ${ERR_INVALID_PROXY_TYPE}
+            ;;
+    esac
+    if [ ${ret} -ne 0 ]; then
+        exit ${ret}
+    fi
+done <<< "${HP_PROXIES},"
 
 whitelist_init=$(gen_target_whitelist_init_block)
 if [ ${ret} -ne 0 ]; then
@@ -605,6 +696,7 @@ ${AWK} \
     -v processes="${HP_WORKER_PROCESSES:-4}" \
     -v connections="${HP_WORKER_CONNECTIONS:-1024}" \
     -v servers="${server_definitions}" \
+    -v port_maps="${port_allow_maps}" \
     -v whinit="${whitelist_init}" \
     -v loglevel="${HP_LOG_LEVEL:-info}" \
     -v access_log_format="${access_log_format}" \
@@ -613,6 +705,7 @@ ${AWK} \
         sub("{{VERSION}}",version);
         sub("{{WORKER_PROCESSES}}",processes);
         sub("{{WORKER_CONNECTIONS}}",connections);
+        sub("{{PORT_ALLOW_MAPS}}", port_maps);
         sub("{{SERVER_DEFINITIONS}}",servers);
         sub("{{TARGET_WHITELIST_INIT_BLOCK}}", whinit); 
         sub("{{LOG_LEVEL}}", loglevel);

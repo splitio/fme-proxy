@@ -52,7 +52,7 @@ As mentioned above, the applications supports listening on multiple ports, each 
 - Maximum level of unfiltered logs
 - Default: `info`
 - The `debug` level requires a debug image variant, such as `splitsoftware/fme-proxy:redhat-&lt;version&gt;-debug` or `splitsoftware/fme-proxy:ubuntu-&lt;version&gt;-debug`. Standard images do not compile nginx debug logging. Debug output is very verbose: enable it only for a short troubleshooting window, never as a permanent setting.
-- At the default `info` level, the error log already reports chained-proxy (`PROXY_THRU`) and tunnel failures without a debug image: non-200 replies from the chained proxy (`chained CONNECT request returned <code>`), TLS/certificate errors, connection resets (`recv() failed (104: Connection reset by peer)`) and idle timeouts (`proxy_connect: connection timed out ... while proxying connection`). A clean close by the upstream is not logged in the error log; use the `extended` access log fields below to detect it.
+- At the default `info` level, the error log already reports chained-proxy (`PROXY_THRU`) and tunnel failures without a debug image: non-200 replies from the chained proxy (`proxy_thru: forward proxy "<addr>" answered CONNECT with "<code> ..."`), a chained proxy that closes or times out before answering (`... while waiting for the forward proxy's CONNECT response`), TLS/certificate errors, connection resets (`recv() failed (104: Connection reset by peer)`) and idle timeouts (`upstream timed out ... while proxying upgraded connection` on `tunnel_pass` servers, `proxy_thru: tunnel idle for <N> ms, closing` on `PROXY_THRU` servers). On `PROXY_THRU` servers, a tunnel the chained proxy closed without sending any data is logged as `proxy_thru: forward proxy "<addr>" closed the tunnel without sending any data`. A clean close by the upstream of a `tunnel_pass` server is not logged in the error log; use the `extended` access log fields below to detect it.
 #### HP_ACCESS_LOG_FORMAT
 - Context: global
 - Access log format: `extended` or `combined`
@@ -60,16 +60,18 @@ As mentioned above, the applications supports listening on multiple ports, each 
 - `extended` is nginx's `combined` format followed by CONNECT tunnel diagnostics:
   - `rt`: total request/tunnel lifetime in seconds
   - `bs`: bytes sent to the client
-  - `connect_addr`: address dialed for the tunnel (the chained proxy when `PROXY_THRU` is set)
-  - `resolve_t` / `connect_t`: DNS resolution and TCP connect time
-  - `first_byte_t`: time until the first byte came back through the tunnel; `-` means nothing was ever received from upstream
-- Example: a tunnel that logs `200`, `bs=59` and `first_byte_t=-` was accepted by the upstream, but no upstream data arrived before the tunnel closed. `rt` alone cannot identify which side closed it; correlate the error log and client/upstream observations. An `rt` close to `CONNECT_DATA_TIMEOUT` indicates that the tunnel went idle until the timeout fired.
+  - `connect_addr`: address dialed for the tunnel
+  - `connect_t`: TCP connect time in seconds
+  - `br`: bytes received from upstream through the tunnel; `0` means nothing was ever received
+  - `connect_addr`, `connect_t` and `br` come from nginx `tunnel_pass`. Forward servers with `PROXY_THRU` tunnel through the proxy_thru module and log with the `extended_thru` format instead, where `connect_addr` is the chained proxy, `connect_t` covers connecting to it (TLS included) up to its `200` to CONNECT, and `br` counts what came back through it. `connect_t` and `br` are `-` when the chained proxy never accepted the tunnel.
+- Example: a tunnel that logs `200`, `bs=59` and `br=0` was accepted by the upstream, but no upstream data arrived before the tunnel closed. `rt` alone cannot identify which side closed it; correlate the error log and client/upstream observations. An `rt` close to `CONNECT_DATA_TIMEOUT` indicates that the tunnel went idle until the timeout fired.
 - Set `combined` if your log pipeline cannot handle the extra trailing fields.
 #### HP_&lt;server_name&gt;_CONNECT_DATA_TIMEOUT (FORWARD only)
 - Context: server-specific
 - Maximum time in seconds without data on an established CONNECT tunnel before it is closed
 - Must be a positive integer (seconds, without unit suffix); any other value aborts startup
 - Default: `120`
+- On servers with `PROXY_THRU` it sets `proxy_thru_data_timeout`; on other servers `tunnel_read_timeout` and `tunnel_send_timeout`
 - Example: `300`
 #### HP_&lt;server_name&gt;_TYPE
 - Context: server-specific
@@ -124,15 +126,15 @@ As mentioned above, the applications supports listening on multiple ports, each 
 - Example: `my-upstream-proxy:3128`
 #### HP_&lt;server_name&gt;_PROXY_THRU_SSL (FORWARD & REVERSE)
 - Context: server-specific
-- Setup a TLS connection between this proxy and the upstream, prior to issuing the CONNECT request on the latter
+- Setup a TLS connection between this proxy and the upstream forward proxy, prior to issuing the CONNECT request on the latter. It validates the forward proxy only, not the target of a reverse location (see `LOCATIONS_SSL_VERIFICATION_CERT`)
 - Default: disabled
 - Example: `true`
 #### HP_&lt;server_name&gt;_PROXY_THRU_CA_CERT (FORWARD & REVERSE)
 - Context: server-specific
-- CA certificate to use to verify upstream proxy's cert.
-- Default: none / required if `HP_<server_name>_PROXY_CHAIN_SSL` is enabled.
+- CA certificate to use to verify upstream proxy's cert. The certificate must also match the forward proxy's host name, otherwise the request stops.
+- Default: none / required if `HP_<server_name>_PROXY_THRU_SSL` is enabled.
 - Example: `/my_volume/pki/ca.crt`
-#### HP_&lt;server_name&gt;_RESOLVER (FORWARD & REVERSE)
+#### HP_&lt;server_name&gt;_RESOLVER_IP (FORWARD & REVERSE)
 - Context: server-specific
 - Name server to use when resolving upstream. Useful if an internal DNS is required to reach hosts inside a VPC or kubernetes cluster.
 - Default: 8.8.8.8
@@ -144,15 +146,15 @@ As mentioned above, the applications supports listening on multiple ports, each 
 #### HP_&lt;server_name&gt;_ALLOWED_TARGET_PORTS (FORWARD only)
 - Context: server-specific
 - Comma separated list of ports to which tunnels can be established. It must include all ports specified in `HP_<server_name>_ALLOWED_TARGETS` if != "*"
-- Default: `443`
+- Default: `80,443`
 #### HP_&lt;server_name&gt;_LOCATIONS (REVERSE only)
 - Context: server-specific
 - Comma-separated list of locations definitions for a reverse proxy. See section below for more detailed information on how to specify locations
 - Default: <empty>
 #### HP_&lt;server_name&gt;_LOCATIONS_SSL_VERIFICATION_CERT (REVERSE only)
 - Context: server-specific
-- CA certificate chain to validate SSL connection to target hosts (optional - tls won't ve verified if no cert is provided)
-- Default: `443`
+- CA certificate chain to validate SSL connection to target hosts (optional - tls won't be verified if no cert is provided). The target's certificate must also match the target host name.
+- Default: none
 
 ### Reverse proxy location definition
 When using a reverse-proxy server, you can specify pre-defined locations supported by harness via presets or create custom ones and make them available via an external mount volume and reference them from the config generation scripts.

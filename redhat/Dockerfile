@@ -11,9 +11,8 @@ FROM ${BASE_IMAGE} AS builder
 
 ARG OPENRESTY_DEBUG=""
 
-ENV OPENRESTY_VERSION="1.27.1.2"
-ENV OPENRESTY_NGINX_CORE_VERSION="1.27.1"
-ENV OPENRESTY_NGX_CONNECT_PATCH_VERSION="102101"
+ENV OPENRESTY_VERSION="1.31.1.1"
+ENV OPENRESTY_NGINX_CORE_VERSION="1.31.1"
 ENV OPENRESTY_DIST_SUFFIX="harness"
 ENV PCRE2_VERSION="10.45"
 ENV JANSSON_VERSION="2.14"
@@ -65,11 +64,7 @@ RUN rpm -Uvh jansson-${JANSSON_VERSION}-${JANSSON_RELEASE}.src.rpm \
 RUN bzip2 -d jansson-${JANSSON_VERSION}.tar.bz2 && tar xvf jansson-${JANSSON_VERSION}.tar
 RUN pushd jansson-${JANSSON_VERSION} && ./configure && make && make install && popd
 
-# 3. connect module
-RUN git clone https://github.com/chobits/ngx_http_proxy_connect_module.git
-RUN cd ngx_http_proxy_connect_module && git checkout v0.0.7
-
-# 4. jwt auth module
+# 3. jwt auth module
 # Pinned (= upstream release 0.15.0): this was the only module tracking a
 # default branch, and it is cloned with submodules, so any push to
 # kjdev/nginx-auth-jwt or to nxe-jwx/nxe-json/nxe-phase silently changed the
@@ -79,14 +74,18 @@ RUN cd nginx-auth-jwt \
     && git checkout --detach 76e0be21811332e3d49c81ec72900b38a9661732 \
     && git submodule update --init --recursive
 
-# 5. digest auth module
+# 4. digest auth module
 RUN git clone https://github.com/mredolatti/nginx-http-auth-digest
-RUN cd nginx-http-auth-digest && git checkout e6e0fe8
+COPY patches/nginx-http-auth-digest-connect-1.31.patch /tmp/openresty/nginx-http-auth-digest-connect-1.31.patch
+# e6e0fe8 checks the digest uri against chobits connect_host. nginx 1.31 has
+# no such field, so a correct password was rejected. The patch compares the
+# digest uri to headers_in.server and r->port instead.
+RUN cd nginx-http-auth-digest && git checkout e6e0fe8 \
+    && patch --strip 1 < ../nginx-http-auth-digest-connect-1.31.patch
 
-# 6. proxy-thru module (Harness Code; CI GitClone / make docker-build put this in the build context)
-# Tags were not imported in the Harness Code migration. GitHub's v1.1.0 was the
-# merge commit 2de9b4a; 355a611 is its second parent and has a byte-identical
-# tree (25b7e40), so the module source compiled here still matches v1.1.0.
+# 5. proxy-thru module (Harness Code; CI GitClone / make docker-build put this in the build context)
+# Expected checkout: tag 2.0.0-rc3 (fda4697, FME-19219 nginx 1.31.1
+# tunnel_pass / proxy_thru; Makefile PROXY_THRU_REF and Harness GitClone tag pins).
 COPY ngx_http_proxy_thru_module /tmp/openresty/ngx_http_proxy_thru_module
 
 # 6. openresty
@@ -99,7 +98,6 @@ RUN ./configure \
     --prefix=/usr \
     --with-http_stub_status_module \
     --with-pcre=/tmp/openresty/pcre2-${PCRE2_VERSION} \
-    --add-module=../ngx_http_proxy_connect_module \
     --add-module=../ngx_http_proxy_thru_module \
     --add-module=../nginx-auth-jwt \
     --add-module=../nginx-http-auth-digest \
@@ -110,15 +108,7 @@ RUN ./configure \
 RUN patch \
     --directory build/nginx-${OPENRESTY_NGINX_CORE_VERSION}/ \
     --strip 1 \
-    < ../ngx_http_proxy_connect_module/patch/proxy_connect_rewrite_${OPENRESTY_NGX_CONNECT_PATCH_VERSION}.patch
-RUN patch \
-    --directory build/nginx-${OPENRESTY_NGINX_CORE_VERSION}/ \
-    --strip 1 \
     < ../ngx_http_proxy_thru_module/patches/nginx-${OPENRESTY_NGINX_CORE_VERSION}.patch
-RUN patch \
-    --directory ../ngx_http_proxy_connect_module/ \
-    --strip 1 \
-    < ../ngx_http_proxy_thru_module/patches/ngx_http_proxy_connect_module-0.0.7.patch
 
 RUN gmake
 RUN gmake DESTDIR=/tmp/openresty-bin install
@@ -136,7 +126,7 @@ FROM ${BASE_IMAGE} AS runner
 
 USER root
 
-ENV OPENRESTY_VERSION="1.27.1.2"
+ENV OPENRESTY_VERSION="1.31.1.1"
 ENV OPENRESTY_DIST_SUFFIX="harness"
 ENV JANSSON_VERSION="2.14"
 ENV JANSSON_RELEASE="3.el10"

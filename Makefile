@@ -19,14 +19,14 @@ TARGET ?= "https://sdk.split.io/version"
 
 VERSION := $(shell head -n1 VERSION)
 PROXY_THRU_REPO ?= https://git0.harness.io/l7B_kbSEQD2wjrM7PShm5w/PROD/Harness_Split/ngx_http_proxy_thru_module.git
-PROXY_THRU_REF ?= 67c12b1ed3f9325b80619d6924965372c9525905
+PROXY_THRU_REF ?= 2.0.0-rc3
 
 default: help
 
 ## Clone Split-owned proxy-thru module from Harness Code into the Docker build context
 proxy-thru:
 	@if [ ! -d ngx_http_proxy_thru_module/.git ]; then git clone $(PROXY_THRU_REPO) ngx_http_proxy_thru_module; fi
-	git -C ngx_http_proxy_thru_module fetch origin
+	git -C ngx_http_proxy_thru_module fetch --tags origin
 	git -C ngx_http_proxy_thru_module checkout --detach $(PROXY_THRU_REF)
 
 ## Build docker image (accepts OS=[ubuntu|redhat] and DEBUG=1)
